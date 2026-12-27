@@ -36,6 +36,7 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
     private static final int POLL_MS = 500;
     private static final int REQ_QR_SCAN = 501;
     private static final int REQ_BT_PERMS = 502;
+    private static final int REQ_NOTIF_PERM = 503;
 
     private PowerMonitor powerMonitor;
     private UsbStateMonitor usbStateMonitor;
@@ -61,6 +62,11 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
     private int otgBaselineMa = 0;
     private boolean hasOtgBaseline = false;
 
+    // v3.0 state
+    private boolean vibOnDropEnabled = true;
+    private int lastObservedFlaps = 0;
+    private String latestUpdateUrl = "";
+
     // Header & Tabs
     private TextView tvTitle, tvConnBadge;
     private Button btnLang, btnTabPower, btnTabLink, btnTabOtg;
@@ -72,6 +78,8 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
     private TextView lblBattery, valBattery, lblPlug, valPlug;
     private TextView tvAnalyzerTitle, tvAnalyzerStats;
     private Button btnAnalyzerReset;
+    private TextView tvStressTitle, tvStressStatus;
+    private Button btnStress1m, btnStress3m, btnStress5m, btnStressStop, btnPortInspector;
     private TextView tvUsbCtrlTitle, chipVbus, chipUsbState, chipUsbConf, chipFlaps;
     private TextView tvChartTitle, tvVerdictSection, tvVerdictTitle, tvVerdictDesc, tvVerdictMetrics;
     private LinearLayout cardVerdict;
@@ -88,6 +96,8 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
     private Button btnConnectPcIp;
     private TextView tvLinkBtTitle, tvLinkBtStatus, tvLinkBtHint;
     private Button btnEnableBt;
+    private TextView tvFgsTitle, tvUpdateStatus;
+    private Button btnToggleFgs, btnToggleVib, btnCheckUpdate, btnOpenUpdate;
 
     // Tab 3: OTG / Phone-to-Phone
     private TextView tvOtgTitle, tvOtgSupportBadge, tvOtgHint;
@@ -381,6 +391,59 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
         anCard.addView(tvAnalyzerStats);
         p.addView(anCard);
 
+        // v3.0 Power & Thermal Stress Test + Macro Port Inspector Card
+        LinearLayout stressCard = makeCard();
+        tvStressTitle = makeSectionLabel(stressCard);
+        LinearLayout sRow = new LinearLayout(this);
+        sRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(8);
+        sRow.setLayoutParams(srLp);
+        btnStress1m = makeSmallStressBtn(sRow, 60, true);
+        btnStress3m = makeSmallStressBtn(sRow, 180, false);
+        btnStress5m = makeSmallStressBtn(sRow, 300, false);
+        btnStressStop = new Button(this);
+        btnStressStop.setAllCaps(false);
+        btnStressStop.setTextSize(12);
+        btnStressStop.setTextColor(Color.parseColor("#FCA5A5"));
+        btnStressStop.setBackgroundResource(R.drawable.bg_badge_fail);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        stLp.leftMargin = dp(5);
+        btnStressStop.setLayoutParams(stLp);
+        btnStressStop.setOnClickListener(v -> {
+            powerMonitor.stopStressTest();
+            updatePowerAndUsbUi();
+        });
+        sRow.addView(btnStressStop);
+        stressCard.addView(sRow);
+
+        tvStressStatus = new TextView(this);
+        tvStressStatus.setTextColor(Color.parseColor("#38BDF8"));
+        tvStressStatus.setTextSize(12);
+        LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ssLp.topMargin = dp(6);
+        tvStressStatus.setLayoutParams(ssLp);
+        stressCard.addView(tvStressStatus);
+
+        btnPortInspector = new Button(this);
+        btnPortInspector.setAllCaps(false);
+        btnPortInspector.setTextSize(13);
+        btnPortInspector.setTypeface(null, Typeface.BOLD);
+        btnPortInspector.setTextColor(Color.WHITE);
+        btnPortInspector.setBackgroundResource(R.drawable.bg_btn_primary);
+        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        piLp.topMargin = dp(10);
+        btnPortInspector.setLayoutParams(piLp);
+        btnPortInspector.setOnClickListener(v -> {
+            Intent i = new Intent(MainActivity.this, PortInspectorActivity.class);
+            startActivity(i);
+        });
+        stressCard.addView(btnPortInspector);
+        p.addView(stressCard);
+
         // Chart Card
         LinearLayout chartCard = makeCard();
         tvChartTitle = makeSectionLabel(chartCard);
@@ -577,7 +640,137 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
         btCard.addView(btnEnableBt);
         p.addView(btCard);
 
+        // v3.0 Background Keep-Alive, Vibration & GitHub Update Card
+        LinearLayout sysCard = makeCard();
+        tvFgsTitle = makeSectionLabel(sysCard);
+
+        btnToggleFgs = new Button(this);
+        btnToggleFgs.setAllCaps(false);
+        btnToggleFgs.setTextSize(13);
+        btnToggleFgs.setTypeface(null, Typeface.BOLD);
+        btnToggleFgs.setTextColor(Color.WHITE);
+        btnToggleFgs.setBackgroundResource(R.drawable.bg_btn_secondary);
+        LinearLayout.LayoutParams fgsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        fgsLp.topMargin = dp(8);
+        btnToggleFgs.setLayoutParams(fgsLp);
+        btnToggleFgs.setOnClickListener(v -> toggleForegroundService());
+        sysCard.addView(btnToggleFgs);
+
+        btnToggleVib = new Button(this);
+        btnToggleVib.setAllCaps(false);
+        btnToggleVib.setTextSize(12.5f);
+        btnToggleVib.setTextColor(Color.parseColor("#86EFAC"));
+        btnToggleVib.setBackgroundResource(R.drawable.bg_btn_secondary);
+        LinearLayout.LayoutParams vbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        vbLp.topMargin = dp(8);
+        btnToggleVib.setLayoutParams(vbLp);
+        btnToggleVib.setOnClickListener(v -> {
+            vibOnDropEnabled = !vibOnDropEnabled;
+            applyStrings();
+        });
+        sysCard.addView(btnToggleVib);
+
+        btnCheckUpdate = new Button(this);
+        btnCheckUpdate.setAllCaps(false);
+        btnCheckUpdate.setTextSize(12.5f);
+        btnCheckUpdate.setTextColor(Color.parseColor("#38BDF8"));
+        btnCheckUpdate.setBackgroundResource(R.drawable.bg_btn_secondary);
+        LinearLayout.LayoutParams cuLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        cuLp.topMargin = dp(8);
+        btnCheckUpdate.setLayoutParams(cuLp);
+        btnCheckUpdate.setOnClickListener(v -> runUpdateCheck());
+        sysCard.addView(btnCheckUpdate);
+
+        tvUpdateStatus = new TextView(this);
+        tvUpdateStatus.setTextSize(12);
+        tvUpdateStatus.setTextColor(Color.parseColor("#CBD5E1"));
+        tvUpdateStatus.setVisibility(View.GONE);
+        LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        usLp.topMargin = dp(6);
+        tvUpdateStatus.setLayoutParams(usLp);
+        sysCard.addView(tvUpdateStatus);
+
+        btnOpenUpdate = new Button(this);
+        btnOpenUpdate.setAllCaps(false);
+        btnOpenUpdate.setTextSize(13);
+        btnOpenUpdate.setTextColor(Color.WHITE);
+        btnOpenUpdate.setBackgroundResource(R.drawable.bg_btn_primary);
+        btnOpenUpdate.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ouLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        ouLp.topMargin = dp(6);
+        btnOpenUpdate.setLayoutParams(ouLp);
+        btnOpenUpdate.setOnClickListener(v -> {
+            if (!latestUpdateUrl.isEmpty()) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(latestUpdateUrl)));
+            }
+        });
+        sysCard.addView(btnOpenUpdate);
+        p.addView(sysCard);
+
         return p;
+    }
+
+    private Button makeSmallStressBtn(LinearLayout row, final int seconds, boolean first) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setTextSize(12);
+        b.setTextColor(Color.parseColor("#E2E8F0"));
+        b.setBackgroundResource(R.drawable.bg_btn_secondary);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        if (!first) lp.leftMargin = dp(5);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> {
+            powerMonitor.startStressTest(seconds);
+            updatePowerAndUsbUi();
+        });
+        row.addView(b);
+        return b;
+    }
+
+    private void toggleForegroundService() {
+        Intent svc = new Intent(this, LinkForegroundService.class);
+        if (LinkForegroundService.isRunning()) {
+            svc.setAction(LinkForegroundService.ACTION_STOP);
+            startService(svc);
+        } else {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERM);
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        }
+        uiHandler.postDelayed(this::updateLinkTabUi, 250);
+    }
+
+    private void runUpdateCheck() {
+        tvUpdateStatus.setVisibility(View.VISIBLE);
+        tvUpdateStatus.setTextColor(Color.parseColor("#94A3B8"));
+        tvUpdateStatus.setText(AppStrings.t("upd_checking"));
+        btnOpenUpdate.setVisibility(View.GONE);
+        UpdateChecker.checkAsync((ok, avail, latest, url) -> {
+            if (!ok) {
+                tvUpdateStatus.setTextColor(Color.parseColor("#F59E0B"));
+                tvUpdateStatus.setText(AppStrings.t("upd_failed"));
+            } else if (avail) {
+                latestUpdateUrl = url;
+                tvUpdateStatus.setTextColor(Color.parseColor("#86EFAC"));
+                tvUpdateStatus.setText(String.format(Locale.ROOT, AppStrings.t("upd_available"), latest));
+                btnOpenUpdate.setText(AppStrings.t("upd_open_download"));
+                btnOpenUpdate.setVisibility(View.VISIBLE);
+            } else {
+                tvUpdateStatus.setTextColor(Color.parseColor("#38BDF8"));
+                tvUpdateStatus.setText(AppStrings.t("upd_up_to_date"));
+            }
+        });
     }
 
     private LinearLayout buildOtgPanel() {
@@ -813,6 +1006,17 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
         tvUsbCtrlTitle.setText(AppStrings.t("usb_ctrl_title"));
         tvAnalyzerTitle.setText(AppStrings.t("analyzer_title"));
         btnAnalyzerReset.setText(AppStrings.t("analyzer_reset"));
+        tvStressTitle.setText(AppStrings.t("stress_title"));
+        btnStress1m.setText(AppStrings.t("stress_btn_1m"));
+        btnStress3m.setText(AppStrings.t("stress_btn_3m"));
+        btnStress5m.setText(AppStrings.t("stress_btn_5m"));
+        btnStressStop.setText(AppStrings.t("stress_btn_stop"));
+        btnPortInspector.setText(AppStrings.t("btn_port_inspector"));
+        tvFgsTitle.setText(AppStrings.t("fgs_title"));
+        btnToggleVib.setText(AppStrings.t(vibOnDropEnabled ? "vib_toggle_on" : "vib_toggle_off"));
+        btnToggleVib.setTextColor(Color.parseColor(vibOnDropEnabled ? "#86EFAC" : "#94A3B8"));
+        btnCheckUpdate.setText(AppStrings.t("btn_check_update"));
+        btnOpenUpdate.setText(AppStrings.t("upd_open_download"));
         tvChartTitle.setText(AppStrings.t("chart_title"));
         tvVerdictSection.setText(AppStrings.t("verdict_section"));
         tvDeviceTitle.setText(AppStrings.t("device_info_title"));
@@ -888,9 +1092,27 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
         setChip(chipFlaps, AppStrings.t("pin_flaps") + "\n" + us.flapCount,
                 us.flapCount >= 2 ? "FAIL" : (us.flapCount == 1 ? "WARN" : "OK"));
 
+        if (us.flapCount > lastObservedFlaps && vibOnDropEnabled) {
+            TransportHub.vibrateDevice(this, 120);
+        }
+        lastObservedFlaps = us.flapCount;
+
         tvAnalyzerStats.setText(String.format(Locale.ROOT, AppStrings.t("analyzer_stats"),
                 AppStrings.t(s.chargerProfileKey), s.minChargeMa, s.meanChargeMa, s.maxChargeMa,
-                s.stabilityPct, s.dipCount));
+                s.stabilityPct, s.dipCount)
+                + String.format(Locale.ROOT, "\n%s | %s: %d mV | %s: %+.2f °C/min",
+                AppStrings.t(s.chargingProtocolKey),
+                AppStrings.t("metric_sag"), s.voltageSagMv,
+                AppStrings.t("metric_temp_trend"), s.tempDeltaPerMin));
+
+        if (s.stressActive) {
+            tvStressStatus.setTextColor(Color.parseColor("#38BDF8"));
+            tvStressStatus.setText(String.format(Locale.ROOT, AppStrings.t("stress_status_run"),
+                    s.stressRemainingSec, s.stressTempDeltaC, s.peakWatts, s.voltageSagMv));
+        } else {
+            tvStressStatus.setTextColor(Color.parseColor("#94A3B8"));
+            tvStressStatus.setText(AppStrings.t("stress_status_idle"));
+        }
 
         chartView.addSample(s.currentMa, s.voltageMv);
 
@@ -935,6 +1157,11 @@ public class MainActivity extends Activity implements TransportHub.Listener, Otg
         tvLinkBtStatus.setText(AppStrings.t(btOn ? "link_bt_on" : "link_bt_off"));
         tvLinkBtStatus.setBackgroundResource(btOn ? R.drawable.bg_badge_ok : R.drawable.bg_badge_warn);
         tvLinkBtStatus.setTextColor(Color.parseColor(btOn ? "#86EFAC" : "#FDE68A"));
+
+        boolean fgsOn = LinkForegroundService.isRunning();
+        btnToggleFgs.setText(AppStrings.t(fgsOn ? "fgs_toggle_on" : "fgs_toggle_off"));
+        btnToggleFgs.setBackgroundResource(fgsOn ? R.drawable.bg_badge_ok : R.drawable.bg_btn_secondary);
+        btnToggleFgs.setTextColor(Color.parseColor(fgsOn ? "#86EFAC" : "#FFFFFF"));
     }
 
     private void updateVerdictUi() {

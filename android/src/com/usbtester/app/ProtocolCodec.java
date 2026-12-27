@@ -37,6 +37,7 @@ public final class ProtocolCodec {
     public static final int MSG_ACK = 0x31;
     public static final int MSG_SET_LANG = 0x32;
     public static final int MSG_RESET_FLAPS = 0x33;
+    public static final int MSG_VIBRATE = 0x34;
 
     public static final class Frame {
         public final int type;

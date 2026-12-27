@@ -12,6 +12,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -499,6 +502,13 @@ public class TransportHub {
                         ProtocolCodec.writeJson(out, ProtocolCodec.MSG_ACK, "{\"ok\":true}");
                         break;
                     }
+                    case ProtocolCodec.MSG_VIBRATE: {
+                        JSONObject req = new JSONObject(frame.payloadText());
+                        int dur = Math.max(40, Math.min(800, req.optInt("durationMs", 120)));
+                        vibrateDevice(context, dur);
+                        ProtocolCodec.writeJson(out, ProtocolCodec.MSG_ACK, "{\"ok\":true}");
+                        break;
+                    }
                     default:
                         ProtocolCodec.writeJson(out, ProtocolCodec.MSG_ACK, "{\"ok\":false}");
                         break;
@@ -570,7 +580,7 @@ public class TransportHub {
         j.put("androidVersion", Build.VERSION.RELEASE != null ? Build.VERSION.RELEASE : "?");
         j.put("sdkInt", Build.VERSION.SDK_INT);
         j.put("usbHostSupported", context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST));
-        j.put("appVersion", "2.0");
+        j.put("appVersion", "3.0");
         j.put("transport", transport);
         j.put("wifiIp", getLocalWifiIp());
         j.put("lang", AppStrings.getLang());
@@ -599,6 +609,20 @@ public class TransportHub {
         j.put("currentStabilityPct", s.stabilityPct);
         j.put("currentDipCount", s.dipCount);
 
+        // v3.0 Power Lab & Stress metrics
+        j.put("chargingProtocol", s.chargingProtocolKey);
+        j.put("voltageSagMv", s.voltageSagMv);
+        j.put("tempDeltaPerMin", round2(s.tempDeltaPerMin));
+        j.put("peakWatts", round2(s.peakWatts));
+        j.put("avgWatts", round2(s.avgWatts));
+        j.put("powerWatts", round2(s.powerW));
+        j.put("temperatureC", round1(s.tempC));
+        j.put("batteryLevel", s.levelPct);
+        j.put("stabilityScore", s.stabilityPct);
+        j.put("stressActive", s.stressActive);
+        j.put("stressRemainingSec", s.stressRemainingSec);
+        j.put("stressTempDeltaC", round2(s.stressTempDeltaC));
+
         j.put("usbConnected", us.connected);
         j.put("usbConfigured", us.configured);
         j.put("usbHostConnected", us.hostConnected);
@@ -626,6 +650,24 @@ public class TransportHub {
 
     private void notifyActiveTest(String key, int pct) {
         mainHandler.post(() -> listener.onActiveTestStatus(key, pct));
+    }
+
+    public static void vibrateDevice(Context ctx, int durationMs) {
+        try {
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            } else {
+                v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(durationMs);
+            }
+        } catch (Exception ignored) {}
     }
 
     private static double round1(double v) { return Math.round(v * 10.0) / 10.0; }

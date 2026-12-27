@@ -23,7 +23,7 @@ public final class AppStrings {
 
     static {
         // Ukrainian
-        UK.put("app_title", "USB Тестер v2.0");
+        UK.put("app_title", "USB Тестер v3.0");
         UK.put("pc_standalone", "Автономно");
         UK.put("pc_usb_adb", "ПК: USB ADB");
         UK.put("pc_wifi", "ПК: Wi-Fi");
@@ -143,8 +143,48 @@ public final class AppStrings {
         UK.put("cls_composite", "Композитний пристрій");
         UK.put("cls_other", "Інший USB-пристрій");
 
+        // v3.0 Power Lab, Stress Test, Macro Inspector, FGS, Vibration, Updater
+        UK.put("protocol_none", "Без зарядки");
+        UK.put("protocol_usb_5v", "USB 5В (стандарт)");
+        UK.put("protocol_qc_afc_9v", "Швидка QC / AFC (7.5–13 Вт)");
+        UK.put("protocol_pd_pps", "USB PD / PPS (13–20 Вт)");
+        UK.put("protocol_sfc_25w", "Super Fast (20+ Вт)");
+        UK.put("metric_sag", "Просідання ΔU");
+        UK.put("metric_temp_trend", "Тренд T");
+        UK.put("stress_title", "Стрес-тест живлення та нагріву");
+        UK.put("stress_btn_1m", "1 хв");
+        UK.put("stress_btn_3m", "3 хв");
+        UK.put("stress_btn_5m", "5 хв");
+        UK.put("stress_btn_stop", "Стоп");
+        UK.put("stress_status_idle", "Оберіть тривалість для перевірки кабелю/зарядки під навантаженням.");
+        UK.put("stress_status_run", "Йде тест: залиш. %d с | ΔT: %+.1f °C | Пік: %.1f Вт | ΔU: %d мВ");
+        UK.put("btn_port_inspector", "Макро-огляд порту (Камера + Ліхтарик)");
+        UK.put("insp_title", "Макро-інспектор роз'єму USB-C");
+        UK.put("insp_zoom", "Зум: %.1fx");
+        UK.put("insp_torch_on", "Ліхтарик: УВІМК");
+        UK.put("insp_torch_off", "Ліхтарик: ВИМК");
+        UK.put("insp_capture", "Зробити фото");
+        UK.put("insp_close", "Закрити");
+        UK.put("insp_saved", "Фото роз'єму збережено в галерею!");
+        UK.put("insp_save_err", "Помилка збереження фото: %s");
+        UK.put("insp_perm_denied", "Потрібен дозвіл на камеру для огляду порту.");
+        UK.put("fgs_title", "Фонова робота Wi-Fi / BT");
+        UK.put("fgs_toggle_on", "Фоновий режим: АКТИВНИЙ (вимкнути)");
+        UK.put("fgs_toggle_off", "Увімкнути фоновий режим (не засинати)");
+        UK.put("fgs_notif_title", "USB Тестер v3.0 — Зв'язок активний");
+        UK.put("fgs_notif_text", "Wi-Fi / Bluetooth сервер працює у фоні");
+        UK.put("fgs_notif_stop", "Зупинити");
+        UK.put("vib_toggle_on", "Вібрація при обриві USB: УВІМК");
+        UK.put("vib_toggle_off", "Вібрація при обриві USB: ВИМК");
+        UK.put("btn_check_update", "Перевірити оновлення (GitHub)");
+        UK.put("upd_checking", "Перевірка GitHub Releases...");
+        UK.put("upd_up_to_date", "У вас встановлено останню версію (v3.0).");
+        UK.put("upd_available", "Доступна версія v%s! Натисніть для завантаження.");
+        UK.put("upd_open_download", "Завантажити оновлення");
+        UK.put("upd_failed", "Не вдалося перевірити оновлення (немає мережі).");
+
         // English
-        EN.put("app_title", "USB Port Tester v2.0");
+        EN.put("app_title", "USB Port Tester v3.0");
         EN.put("pc_standalone", "Standalone");
         EN.put("pc_usb_adb", "PC: USB ADB");
         EN.put("pc_wifi", "PC: Wi-Fi");
@@ -263,6 +303,46 @@ public final class AppStrings {
         EN.put("cls_vendor", "Vendor Specific");
         EN.put("cls_composite", "Composite Device");
         EN.put("cls_other", "Other USB Device");
+
+        // v3.0 Power Lab, Stress Test, Macro Inspector, FGS, Vibration, Updater
+        EN.put("protocol_none", "Not charging");
+        EN.put("protocol_usb_5v", "USB 5V (standard)");
+        EN.put("protocol_qc_afc_9v", "Fast QC / AFC (7.5–13 W)");
+        EN.put("protocol_pd_pps", "USB PD / PPS (13–20 W)");
+        EN.put("protocol_sfc_25w", "Super Fast (20+ W)");
+        EN.put("metric_sag", "Sag ΔV");
+        EN.put("metric_temp_trend", "Temp Trend");
+        EN.put("stress_title", "Power & Thermal Stress Test");
+        EN.put("stress_btn_1m", "1 min");
+        EN.put("stress_btn_3m", "3 min");
+        EN.put("stress_btn_5m", "5 min");
+        EN.put("stress_btn_stop", "Stop");
+        EN.put("stress_status_idle", "Pick duration to test cable/charger under load.");
+        EN.put("stress_status_run", "Running: %ds left | ΔT: %+.1f °C | Peak: %.1f W | ΔV: %d mV");
+        EN.put("btn_port_inspector", "Macro Port Inspector (Camera + Torch)");
+        EN.put("insp_title", "Macro USB-C Port Inspector");
+        EN.put("insp_zoom", "Zoom: %.1fx");
+        EN.put("insp_torch_on", "Torch: ON");
+        EN.put("insp_torch_off", "Torch: OFF");
+        EN.put("insp_capture", "Take Photo");
+        EN.put("insp_close", "Close");
+        EN.put("insp_saved", "Port photo saved to Gallery!");
+        EN.put("insp_save_err", "Failed to save photo: %s");
+        EN.put("insp_perm_denied", "Camera permission is required to inspect the port.");
+        EN.put("fgs_title", "Background Wi-Fi / BT Keep-Alive");
+        EN.put("fgs_toggle_on", "Background Mode: ACTIVE (tap to stop)");
+        EN.put("fgs_toggle_off", "Enable Background Mode (stay awake)");
+        EN.put("fgs_notif_title", "USB Tester v3.0 — Link Active");
+        EN.put("fgs_notif_text", "Wi-Fi / Bluetooth server is running in background");
+        EN.put("fgs_notif_stop", "Stop");
+        EN.put("vib_toggle_on", "Vibrate on USB Drop: ON");
+        EN.put("vib_toggle_off", "Vibrate on USB Drop: OFF");
+        EN.put("btn_check_update", "Check Updates (GitHub)");
+        EN.put("upd_checking", "Checking GitHub Releases...");
+        EN.put("upd_up_to_date", "You are running the latest version (v3.0).");
+        EN.put("upd_available", "Version v%s available! Tap to download.");
+        EN.put("upd_open_download", "Download Update");
+        EN.put("upd_failed", "Could not check for updates (offline).");
     }
 
     private AppStrings() {}
