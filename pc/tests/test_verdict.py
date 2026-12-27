@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -23,7 +24,16 @@ class TestVerdictAndI18n(unittest.TestCase):
         en_keys = set(TRANSLATIONS["en"].keys())
         self.assertEqual(uk_keys - en_keys, set(), "Keys missing in EN")
         self.assertEqual(en_keys - uk_keys, set(), "Keys missing in UK")
-        self.assertGreater(len(uk_keys), 150)
+        self.assertGreater(len(uk_keys), 220)
+
+    def test_android_appstrings_uk_en_parity(self) -> None:
+        java_path = Path(__file__).resolve().parents[2] / "android" / "src" / "com" / "usbtester" / "app" / "AppStrings.java"
+        src = java_path.read_text(encoding="utf-8")
+        uk_keys = set(re.findall(r'UK\.put\("([^"]+)"', src))
+        en_keys = set(re.findall(r'EN\.put\("([^"]+)"', src))
+        self.assertEqual(uk_keys - en_keys, set(), "Android keys missing in EN")
+        self.assertEqual(en_keys - uk_keys, set(), "Android keys missing in UK")
+        self.assertGreater(len(uk_keys), 120)
 
     def test_overcurrent_highest_priority(self) -> None:
         err = UsbPortDevice(connection_status=4, connection_status_key="conn_overcurrent")

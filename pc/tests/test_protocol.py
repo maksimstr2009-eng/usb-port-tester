@@ -25,6 +25,7 @@ from usb_tester.config import (
     MSG_SPEED_WRITE_START,
     MSG_TELEMETRY_REQ,
     MSG_TELEMETRY_RESP,
+    MSG_VIBRATE,
     MSG_WIGGLE_PING,
     MSG_WIGGLE_PONG,
     TRANSPORT_WIFI,
@@ -50,6 +51,8 @@ def _mock_android_server(server_sock: socket.socket) -> None:
                 resp = json.dumps({"currentMa": 650, "voltageMv": 5010, "plugged": True, "usbConnected": True, "usbConfigured": True, "usbFlapCount": 2}).encode()
                 conn.sendall(encode_frame(MSG_TELEMETRY_RESP, resp))
             elif mtype == MSG_RESET_FLAPS:
+                conn.sendall(encode_frame(MSG_ACK, b"{}"))
+            elif mtype == MSG_VIBRATE:
                 conn.sendall(encode_frame(MSG_ACK, b"{}"))
             elif mtype == MSG_WIGGLE_PING:
                 resp = json.dumps({"seq": data["seq"], "currentMa": 640, "voltageMv": 5000, "plugged": True, "usbConnected": True, "usbConfigured": True, "usbFlapCount": 1}).encode()
@@ -110,6 +113,7 @@ class TestProtocolAndQr(unittest.TestCase):
             tel = client.get_telemetry()
             self.assertEqual(tel["usbFlapCount"], 2)
             client.reset_flaps()
+            client.trigger_vibrate(120, "drop")
 
             pong = client.wiggle_ping(7)
             self.assertEqual(pong.seq, 7)
