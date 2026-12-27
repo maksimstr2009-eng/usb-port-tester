@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import ttk
 
 from ..config import TRANSPORT_BLUETOOTH, TRANSPORT_USB_ADB, TRANSPORT_WIFI
 from ..i18n import I18N, LANG_EN, LANG_UK
 from ..line_diagnostics import SideObservation
 from ..test_engine import DiagnosticEngine, EngineState
+from .history_tab import HistoryTab
 from .live_graph import LiveGraph
 from .pin_map_widget import PinMapWidget
 from .qr_dialog import ConnectDialog
+from .usbc_diagram import UsbCDiagramWidget
 from .theme import (
     ACCENT,
     BG_CARD,
@@ -57,6 +60,7 @@ class AppWindow:
         root.minsize(980, 680)
 
         self._build_header()
+        self._build_update_banner()
         self._build_verdict_banner()
         self._build_notebook()
         self._build_status_bar()
@@ -91,7 +95,27 @@ class AppWindow:
         self.lbl_conn_badge = tk.Label(
             top_r, text="", bg=BG_INPUT, fg=TEXT_SECONDARY, font=FONT_BODY_BOLD, padx=10, pady=3
         )
-        self.lbl_conn_badge.pack(side="left", padx=(0, 10))
+        self.lbl_conn_badge.pack(side="left", padx=(0, 8))
+
+        self.lbl_grade_badge = tk.Label(
+            top_r, text="—", bg=BG_INPUT, fg=INFO_FG, font=("Segoe UI", 10, "bold"), padx=10, pady=3
+        )
+        self.lbl_grade_badge.pack(side="left", padx=(0, 8))
+
+        self.btn_sound = tk.Button(
+            top_r,
+            text="",
+            command=self._toggle_sound,
+            relief="flat",
+            bd=0,
+            bg=BG_INPUT,
+            fg=OK_FG,
+            padx=8,
+            pady=2,
+            font=FONT_SMALL,
+            cursor="hand2",
+        )
+        self.btn_sound.pack(side="left", padx=(0, 8))
 
         self.btn_uk = tk.Button(
             top_r,
@@ -128,6 +152,9 @@ class AppWindow:
         self.btn_copy_svc = ttk.Button(btn_r, text="", style="Secondary.TButton", command=self._copy_for_service)
         self.btn_copy_svc.pack(side="left", padx=3)
 
+        self.btn_html_report = ttk.Button(btn_r, text="", style="Secondary.TButton", command=self._open_html_report)
+        self.btn_html_report.pack(side="left", padx=3)
+
         self.btn_install_apk = ttk.Button(btn_r, text="", style="Secondary.TButton", command=self._install_apk)
         self.btn_install_apk.pack(side="left", padx=3)
 
@@ -136,6 +163,15 @@ class AppWindow:
 
         self.btn_refresh = ttk.Button(btn_r, text="", style="Secondary.TButton", command=self.engine.refresh_now)
         self.btn_refresh.pack(side="left", padx=(3, 0))
+
+    def _build_update_banner(self) -> None:
+        self.update_banner = tk.Frame(self.root, bg=ACCENT, padx=12, pady=4, cursor="hand2")
+        self.lbl_update_banner = tk.Label(
+            self.update_banner, text="", bg=ACCENT, fg="#FFFFFF", font=FONT_BODY_BOLD, cursor="hand2"
+        )
+        self.lbl_update_banner.pack()
+        self.update_banner.bind("<Button-1>", lambda _e: self._open_update_url())
+        self.lbl_update_banner.bind("<Button-1>", lambda _e: self._open_update_url())
 
     # ---------------- Verdict Banner ----------------
     def _build_verdict_banner(self) -> None:
@@ -161,7 +197,7 @@ class AppWindow:
         self.lbl_v_cause = tk.Label(self.verdict_box, text="", bg=BG_CARD, fg=TEXT_SECONDARY, font=FONT_SMALL, anchor="w", justify="left")
         self.lbl_v_cause.pack(fill="x")
 
-    # ---------------- Notebook (5 Tabs) ----------------
+    # ---------------- Notebook (6 Tabs) ----------------
     def _build_notebook(self) -> None:
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=10, pady=(0, 6))
@@ -171,12 +207,14 @@ class AppWindow:
         self.tab_pc_ports = tk.Frame(self.nb, bg=BG_DARK)
         self.tab_speed = tk.Frame(self.nb, bg=BG_DARK)
         self.tab_wiggle = tk.Frame(self.nb, bg=BG_DARK)
+        self.tab_history = HistoryTab(self.nb, self.engine, self.i18n, self._show_toast)
 
         self.nb.add(self.tab_pinmap, text="")
         self.nb.add(self.tab_passport, text="")
         self.nb.add(self.tab_pc_ports, text="")
         self.nb.add(self.tab_speed, text="")
         self.nb.add(self.tab_wiggle, text="")
+        self.nb.add(self.tab_history, text="")
 
         self._build_tab_pinmap()
         self._build_tab_passport()
@@ -184,10 +222,13 @@ class AppWindow:
         self._build_tab_speed()
         self._build_tab_wiggle()
 
-    # --- Tab 1: USB-C Pin Map & Problematic Port Wizard ---
+    # --- Tab 1: USB-C 24-Pin Diagram, Pin Map & Problematic Port Wizard ---
     def _build_tab_pinmap(self) -> None:
-        wrap = tk.Frame(self.tab_pinmap, bg=BG_DARK, padx=8, pady=8)
+        wrap = tk.Frame(self.tab_pinmap, bg=BG_DARK, padx=8, pady=6)
         wrap.pack(fill="both", expand=True)
+
+        self.usbc_diagram = UsbCDiagramWidget(wrap, self.i18n)
+        self.usbc_diagram.pack(fill="x", padx=5, pady=(0, 6))
 
         self.lbl_pinmap_title = tk.Label(wrap, text="", bg=BG_DARK, fg=TEXT_PRIMARY, font=FONT_H2, anchor="w")
         self.lbl_pinmap_title.pack(fill="x", padx=5)
@@ -291,6 +332,9 @@ class AppWindow:
             "lbl_usb_state",
             "lbl_usb_flaps",
             "lbl_charge_type",
+            "lbl_charge_protocol",
+            "lbl_voltage_sag",
+            "lbl_temp_trend",
             "lbl_usb_funcs",
             "lbl_moisture",
             "lbl_otg_support",
@@ -323,8 +367,24 @@ class AppWindow:
             lv.pack(anchor="w")
             self._pwr_tiles[mk] = (lm, lv)
 
-        self.power_graph = LiveGraph(pwr_card, title="", unit="mA", line_color=OK_FG, height=130)
+        self.power_graph = LiveGraph(pwr_card, title="", unit="mA", line_color=OK_FG, height=118)
         self.power_graph.pack(fill="both", expand=True)
+
+        # v3.0 Power & Thermal Stress Test Bar
+        sbar = tk.Frame(pwr_card, bg=BG_CARD, pady=6)
+        sbar.pack(fill="x")
+        self.lbl_stress_title = tk.Label(sbar, text="", bg=BG_CARD, fg=TEXT_SECONDARY, font=FONT_BODY_BOLD)
+        self.lbl_stress_title.pack(side="left", padx=(0, 8))
+        self.btn_stress_1m = ttk.Button(sbar, text="", style="Secondary.TButton", command=lambda: self.engine.start_power_stress(1))
+        self.btn_stress_1m.pack(side="left", padx=2)
+        self.btn_stress_3m = ttk.Button(sbar, text="", style="Secondary.TButton", command=lambda: self.engine.start_power_stress(3))
+        self.btn_stress_3m.pack(side="left", padx=2)
+        self.btn_stress_5m = ttk.Button(sbar, text="", style="Secondary.TButton", command=lambda: self.engine.start_power_stress(5))
+        self.btn_stress_5m.pack(side="left", padx=2)
+        self.btn_stress_stop = ttk.Button(sbar, text="", style="Secondary.TButton", command=self.engine.stop_power_stress)
+        self.btn_stress_stop.pack(side="left", padx=(6, 10))
+        self.lbl_stress_status = tk.Label(sbar, text="", bg=BG_CARD, fg=INFO_FG, font=FONT_SMALL, anchor="w")
+        self.lbl_stress_status.pack(side="left", fill="x", expand=True)
 
     # --- Tab 3: All PC USB Ports & Event Log ---
     def _build_tab_pc_ports(self) -> None:
@@ -496,6 +556,18 @@ class AppWindow:
     def _open_connect_dialog(self) -> None:
         ConnectDialog(self.root, self.engine, self.i18n)
 
+    def _toggle_sound(self) -> None:
+        self.engine.set_sound_muted(not self._last_state.sound_muted)
+
+    def _open_html_report(self) -> None:
+        self.engine.open_html_report()
+        self._show_toast(self.i18n.t("toast_html_opened"), OK_FG)
+
+    def _open_update_url(self) -> None:
+        info = self._last_state.update_info
+        if info and info.url:
+            webbrowser.open(info.url)
+
     def _copy_for_service(self) -> None:
         text = self.engine.get_service_report()
         self.root.clipboard_clear()
@@ -548,6 +620,7 @@ class AppWindow:
 
         self.btn_connect.configure(text=t("btn_connect"))
         self.btn_copy_svc.configure(text=t("btn_copy_service"))
+        self.btn_html_report.configure(text=t("btn_html_report"))
         self.btn_install_apk.configure(text=t("btn_install_apk"))
         self.btn_auto.configure(text=t("btn_full_test"))
         self.btn_refresh.configure(text=t("btn_refresh"))
@@ -557,8 +630,10 @@ class AppWindow:
         self.nb.tab(2, text=t("tab_pc_ports"))
         self.nb.tab(3, text=t("tab_speed"))
         self.nb.tab(4, text=t("tab_wiggle"))
+        self.nb.tab(5, text=t("tab_history"))
 
         # Tab 1
+        self.usbc_diagram.retranslate()
         self.lbl_pinmap_title.configure(text=t("pinmap_title"))
         self.lbl_pinmap_hint.configure(text=t("pinmap_hint"))
         self.lbl_wiz_title.configure(text=t("wiz_title"))
@@ -581,6 +656,11 @@ class AppWindow:
         for k, (lm, _) in self._pwr_tiles.items():
             lm.configure(text=t(k))
         self.power_graph.set_title(t("graph_power_title"), t("graph_waiting"))
+        self.lbl_stress_title.configure(text=t("stress_title"))
+        self.btn_stress_1m.configure(text=t("stress_start_1m"))
+        self.btn_stress_3m.configure(text=t("stress_start_3m"))
+        self.btn_stress_5m.configure(text=t("stress_start_5m"))
+        self.btn_stress_stop.configure(text=t("stress_stop"))
 
         # Tab 3
         self.lbl_pc_ports_title.configure(text=t("pc_ports_title"))
@@ -615,6 +695,7 @@ class AppWindow:
         self.rtt_graph.set_title(t("graph_rtt_title"), t("graph_waiting"))
 
         self.lbl_footer.configure(text=t("log_info_ready"), fg=TEXT_SECONDARY)
+        self.tab_history.retranslate()
         self._render_state(self._last_state)
 
     # ---------------- State Rendering ----------------
@@ -636,6 +717,27 @@ class AppWindow:
         else:
             self.lbl_conn_badge.configure(text=badge_txt, fg=TEXT_SECONDARY, bg=BG_INPUT)
 
+        # Grade badge & sound toggle
+        g = st.grade
+        gfg, gbg = level_colors(g.level)
+        self.lbl_grade_badge.configure(
+            text=f"{t('grade_label')}: {g.grade} ({g.score})" if g.grade != "—" else f"{t('grade_label')}: —",
+            fg=gfg,
+            bg=gbg,
+        )
+        self.btn_sound.configure(
+            text=t("btn_sound_off") if st.sound_muted else t("btn_sound_on"),
+            fg=TEXT_MUTED if st.sound_muted else OK_FG,
+        )
+
+        # GitHub update banner
+        if st.update_info and st.update_info.available:
+            self.lbl_update_banner.configure(text=t("update_banner", ver=st.update_info.latest_version))
+            if not self.update_banner.winfo_ismapped():
+                self.update_banner.pack(fill="x", padx=10, pady=(0, 4), before=self.verdict_outer)
+        elif self.update_banner.winfo_ismapped():
+            self.update_banner.pack_forget()
+
         # Verdict Banner
         v = st.verdict
         fg, bg = level_colors(v.level)
@@ -651,8 +753,9 @@ class AppWindow:
         self.lbl_v_sum.configure(text=t(v.summary_key, **params), bg=bg, fg=TEXT_PRIMARY)
         self.lbl_v_cause.configure(text=t(v.cause_key, **params), bg=bg, fg=TEXT_SECONDARY)
 
-        # Tab 1: Pin Map & Wizard
+        # Tab 1: 24-Pin Diagram, Pin Map & Wizard
         if st.pins:
+            self.usbc_diagram.update_pins(st.pins)
             self.pin_map.update_pins(st.pins)
         self._render_wizard(st)
 
@@ -667,6 +770,9 @@ class AppWindow:
 
         # Tab 5: Wiggle
         self._render_wiggle(st)
+
+        # Tab 6: Comparator & History
+        self.tab_history.render(st)
 
     def _render_wizard(self, st: EngineState) -> None:
         t = self.i18n.t
@@ -784,6 +890,13 @@ class AppWindow:
             moist_txt = t("moisture_detected") if ds.contaminant_detected else t("moisture_clean")
             moist_fg = FAIL_FG if ds.contaminant_detected else OK_FG
 
+        proto_key = str(tel.get("chargingProtocol") or "protocol_none") if tel else ""
+        proto_txt = t(proto_key) if proto_key in ("protocol_none", "protocol_usb_5v", "protocol_qc_afc_9v", "protocol_pd_pps", "protocol_sfc_25w") else na
+        sag_mv = max(int(tel.get("voltageSagMv", 0)), st.stress_voltage_sag_mv) if tel else st.stress_voltage_sag_mv
+        sag_txt = f"{sag_mv} mV" if (tel or st.stress_voltage_sag_mv) else na
+        trend_v = float(tel.get("tempDeltaPerMin", 0.0)) if tel else 0.0
+        trend_txt = f"{trend_v:+.2f} °C/min" if tel else na
+
         ph_vals = {
             "lbl_transport": f"{st.transport}" + (f" ({st.peer_label})" if st.peer_label else ""),
             "lbl_android_ver": (
@@ -794,14 +907,47 @@ class AppWindow:
             "lbl_usb_state": usb_state_txt,
             "lbl_usb_flaps": str(tel.get("usbFlapCount", 0)) if tel else na,
             "lbl_charge_type": chg_txt,
+            "lbl_charge_protocol": proto_txt,
+            "lbl_voltage_sag": sag_txt,
+            "lbl_temp_trend": trend_txt,
             "lbl_usb_funcs": tel.get("usbFunctions") or (ds.usb_functions if ds and ds.usb_functions else na),
             "lbl_moisture": moist_txt,
             "lbl_otg_support": (t("yes") if h.get("otgSupported") else t("no")) if h else na,
         }
         for k, val in ph_vals.items():
             lv = self._ph_kv[k][1]
-            fg = moist_fg if k == "lbl_moisture" else TEXT_PRIMARY
+            fg = moist_fg if k == "lbl_moisture" else (WARN_FG if k == "lbl_voltage_sag" and sag_mv >= 250 else TEXT_PRIMARY)
             lv.configure(text=val, fg=fg)
+
+        # Stress test status bar
+        self.btn_stress_stop.configure(state="normal" if st.stress_active else "disabled")
+        for b in (self.btn_stress_1m, self.btn_stress_3m, self.btn_stress_5m):
+            b.configure(state="disabled" if st.stress_active else "normal")
+        if st.stress_active:
+            self.lbl_stress_status.configure(
+                text=t(
+                    "stress_running",
+                    elapsed=int(st.stress_elapsed_s),
+                    dur=st.stress_duration_s,
+                    dt=st.stress_temp_delta,
+                    pw=st.stress_peak_w,
+                    sag=st.stress_voltage_sag_mv,
+                ),
+                fg=CYAN,
+            )
+        elif st.stress_finished:
+            self.lbl_stress_status.configure(
+                text=t(
+                    "stress_done",
+                    dt=st.stress_temp_delta,
+                    aw=st.stress_avg_w,
+                    pw=st.stress_peak_w,
+                    sag=st.stress_voltage_sag_mv,
+                ),
+                fg=OK_FG,
+            )
+        else:
+            self.lbl_stress_status.configure(text="")
 
         # Power tiles
         if tel:
