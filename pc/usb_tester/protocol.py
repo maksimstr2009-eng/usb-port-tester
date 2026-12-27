@@ -33,6 +33,7 @@ from .config import (
     MSG_TELEMETRY_REQ,
     MSG_TELEMETRY_RESP,
     MSG_VERDICT_SYNC,
+    MSG_VIBRATE,
     MSG_WIGGLE_PING,
     MSG_WIGGLE_PONG,
     TCP_PORT,
@@ -192,6 +193,16 @@ class ProtocolClient:
             if self._sock is None:
                 return
             self._send_json_unlocked(MSG_RESET_FLAPS)
+            self._recv_json_unlocked(MSG_ACK)
+
+    def trigger_vibrate(self, duration_ms: int = 120, pattern: str = "drop") -> None:
+        with self._lock:
+            if self._sock is None:
+                return
+            self._send_json_unlocked(
+                MSG_VIBRATE,
+                {"durationMs": int(duration_ms), "pattern": pattern},
+            )
             self._recv_json_unlocked(MSG_ACK)
 
     def set_lang(self, lang: str) -> None:

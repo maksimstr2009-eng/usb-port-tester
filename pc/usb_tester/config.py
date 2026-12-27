@@ -1,6 +1,9 @@
-"""Constants, transport ports, USB Vendor ID database, and diagnostic thresholds for v2.0."""
+"""Constants, transport ports, USB Vendor ID database, and diagnostic thresholds for v3.0."""
 
 from __future__ import annotations
+
+APP_VERSION = "3.0"
+GITHUB_REPO = "maksimstr2009-eng/usb-port-tester"
 
 MAGIC = b"USBT"
 HEADER_FMT = ">4sBII"
@@ -35,6 +38,7 @@ MSG_VERDICT_SYNC = 0x30
 MSG_ACK = 0x31
 MSG_SET_LANG = 0x32
 MSG_RESET_FLAPS = 0x33
+MSG_VIBRATE = 0x34
 
 # Transport identifiers
 TRANSPORT_NONE = "NONE"
@@ -61,6 +65,10 @@ USB3_REF_BAR_MBPS = 220.0
 USB2_MIN_CHARGE_MA = 250
 USB3_MIN_CHARGE_MA = 400
 USBC_SPEED_DIFF_RATIO = 0.40
+
+# Power & thermal stress-test thresholds (v3.0)
+VOLTAGE_SAG_WARN_MV = 250
+TEMP_RISE_WARN_C_PER_MIN = 1.5
 
 USB_VENDORS: dict[str, str] = {
     "04E8": "Samsung",

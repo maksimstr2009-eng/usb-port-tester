@@ -9,9 +9,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .adb_bridge import AdbBridge, AdbDevice, DumpsysInfo
+from .audio_alerts import AudioAlertManager
 from .bt_discovery import BtDeviceInfo, connect_bt_rfcomm, get_local_bt_mac, list_paired_bt_devices
 from .config import (
+    APP_VERSION,
     DEFAULT_SPEED_MB,
+    GITHUB_REPO,
     QR_REVERSE_PORT,
     TCP_PORT,
     TRANSPORT_BLUETOOTH,
@@ -23,6 +26,9 @@ from .config import (
     WIGGLE_HZ_USB,
     WIGGLE_HZ_WIRELESS,
 )
+from .grading import CableGrade, FaultIsolationResult, compute_cable_grade, isolate_fault
+from .history_db import HistoryDB, compute_diff
+from .html_report import generate_html_report, save_and_open_html_report
 from .i18n import I18N, LANG_EN, LANG_UK
 from .line_diagnostics import (
     PinLineStatus,
@@ -33,6 +39,7 @@ from .line_diagnostics import (
 )
 from .protocol import ProtocolClient, SpeedResult
 from .qr_connect import ReverseConnectServer, build_qr_uri, make_qr_matrix
+from .updater import UpdateInfo, check_for_update
 from .verdict import Verdict, evaluate_verdict
 from .wifi_discovery import WifiPhoneInfo, discover_wifi_phones, get_local_lan_ip
 from .win_usb_monitor import (
@@ -78,22 +85,40 @@ class EngineState:
     last_message: str = ""
     power_history: list[tuple[float, int, int]] = field(default_factory=list)
     rtt_history: list[tuple[float, float]] = field(default_factory=list)
+    # v3.0 additions
+    grade: CableGrade = field(default_factory=CableGrade)
+    update_info: UpdateInfo | None = None
+    sound_muted: bool = False
+    history_runs: list[dict[str, Any]] = field(default_factory=list)
+    stress_active: bool = False
+    stress_finished: bool = False
+    stress_duration_s: int = 0
+    stress_elapsed_s: float = 0.0
+    stress_temp_start: float = 0.0
+    stress_temp_delta: float = 0.0
+    stress_voltage_sag_mv: int = 0
+    stress_peak_w: float = 0.0
+    stress_avg_w: float = 0.0
 
 
 class DiagnosticEngine:
-    def __init__(self, i18n: I18N) -> None:
+    def __init__(self, i18n: I18N, db_path: str | None = None) -> None:
         self.i18n = i18n
         self.adb = AdbBridge()
         self.client = ProtocolClient(timeout=4.0)
         self.disconnect_tracker = DisconnectTracker()
         self.event_log = UsbEventLog()
+        self.audio = AudioAlertManager(muted=False)
+        self.db = HistoryDB(db_path)
         self.state = EngineState(adb_available=self.adb.available)
+        self.state.history_runs = self.db.list_runs()
 
         self._lock = threading.RLock()
         self._listeners: list[Callable[[EngineState], None]] = []
         self._running = False
         self._poll_thread: threading.Thread | None = None
         self._wiggle_stop = threading.Event()
+        self._stress_stop = threading.Event()
         self._manual_wireless = False
         self._last_dumpsys_ts = 0.0
         self._last_verdict_sync = ""
@@ -122,12 +147,22 @@ class DiagnosticEngine:
         self.reverse_server.start()
         self._poll_thread = threading.Thread(target=self._poll_loop, name="DiagPoll", daemon=True)
         self._poll_thread.start()
+        threading.Thread(target=self._check_update_bg, name="UpdateCheck", daemon=True).start()
+
+    def _check_update_bg(self) -> None:
+        info = check_for_update(APP_VERSION, GITHUB_REPO)
+        if info.available:
+            with self._lock:
+                self.state.update_info = info
+            self._notify()
 
     def stop(self) -> None:
         self._running = False
         self._wiggle_stop.set()
+        self._stress_stop.set()
         self.reverse_server.stop()
         self.client.close()
+        self.db.close()
 
     def get_qr_info(self) -> tuple[str, list[list[bool]], str, int]:
         self.local_ip = get_local_lan_ip()
@@ -244,7 +279,14 @@ class DiagnosticEngine:
 
     def _poll_once(self) -> None:
         scan = scan_usb_devices()
-        self.event_log.update(scan)
+        new_events = self.event_log.update(scan)
+        if any(ev.level == "FAIL" for ev in new_events):
+            self.audio.alert_drop()
+            if self.client.connected and self.client.transport in (TRANSPORT_WIFI, TRANSPORT_BLUETOOTH):
+                try:
+                    self.client.trigger_vibrate(140, "drop")
+                except Exception:
+                    pass
         primary_usb = scan.phone_candidates[0] if scan.phone_candidates else (
             scan.error_devices[0] if scan.error_devices else None
         )
@@ -353,6 +395,7 @@ class DiagnosticEngine:
             wiggle=self.state.wiggle if (self.state.wiggle.sent > 0 or self.state.wiggle.finished) else None,
             dumpsys=self.state.dumpsys,
         )
+        wiggle_ref = self.state.wiggle if (self.state.wiggle.sent > 0 or self.state.wiggle.finished) else None
         verdict = evaluate_verdict(
             scan=self.state.scan,
             primary_usb=self.state.primary_usb,
@@ -364,11 +407,24 @@ class DiagnosticEngine:
             side_b=self.state.side_b,
             speed_write=self.state.speed_write,
             speed_read=self.state.speed_read,
-            wiggle=self.state.wiggle if (self.state.wiggle.sent > 0 or self.state.wiggle.finished) else None,
+            wiggle=wiggle_ref,
+            dumpsys=self.state.dumpsys,
+        )
+        grade = compute_cable_grade(
+            pins=pins,
+            scan=self.state.scan,
+            primary_usb=self.state.primary_usb,
+            telemetry=self.state.telemetry,
+            speed_write=self.state.speed_write,
+            speed_read=self.state.speed_read,
+            wiggle=wiggle_ref,
+            side_a=self.state.side_a,
+            side_b=self.state.side_b,
             dumpsys=self.state.dumpsys,
         )
         self.state.pins = pins
         self.state.verdict = verdict
+        self.state.grade = grade
 
     def _sync_verdict_to_phone(self) -> None:
         if not self.client.connected or self.state.speed_running or self.state.wiggle.active:
@@ -594,7 +650,15 @@ class DiagnosticEngine:
 
                     if initial_flaps is None:
                         initial_flaps = pong.usb_flap_count
-                    stats.usb_flaps = max(0, pong.usb_flap_count - initial_flaps)
+                    new_flaps = max(0, pong.usb_flap_count - initial_flaps)
+                    if new_flaps > stats.usb_flaps:
+                        self.audio.alert_drop()
+                        if tr in (TRANSPORT_WIFI, TRANSPORT_BLUETOOTH):
+                            try:
+                                self.client.trigger_vibrate(120, "drop")
+                            except Exception:
+                                pass
+                    stats.usb_flaps = new_flaps
 
                     if len(baseline_samples) < 8 and pong.current_ma > 100:
                         baseline_samples.append(pong.current_ma)
@@ -609,6 +673,7 @@ class DiagnosticEngine:
                 except Exception:
                     stats.lost += 1
                     stats.disconnects += 1
+                    self.audio.alert_drop()
                     if tr == TRANSPORT_USB_ADB:
                         break
 
@@ -624,6 +689,7 @@ class DiagnosticEngine:
 
             stats.active = False
             stats.finished = True
+            self.audio.alert_ok()
             with self._lock:
                 if from_wizard:
                     self.state.wizard_step = "done"
@@ -678,3 +744,206 @@ class DiagnosticEngine:
                 side_a=self.state.side_a,
                 side_b=self.state.side_b,
             )
+
+    # --- v3.0 Sound, Stress Test, History DB, Fault Isolation & HTML Report ---
+
+    def set_sound_muted(self, muted: bool) -> None:
+        self.audio.muted = bool(muted)
+        with self._lock:
+            self.state.sound_muted = bool(muted)
+        self._notify()
+
+    def start_power_stress(self, minutes: int = 1) -> None:
+        if self.state.stress_active:
+            return
+        dur_s = max(10, int(minutes) * 60)
+        self._stress_stop.clear()
+
+        def _worker() -> None:
+            tel0 = self.state.telemetry or {}
+            t_start = float(tel0.get("temperatureC", 0.0))
+            v_max = int(tel0.get("voltageMv", 0))
+            peak_w = 0.0
+            sum_w = 0.0
+            samples = 0
+            t0 = time.monotonic()
+
+            with self._lock:
+                self.state.stress_active = True
+                self.state.stress_finished = False
+                self.state.stress_duration_s = dur_s
+                self.state.stress_elapsed_s = 0.0
+                self.state.stress_temp_start = t_start
+                self.state.stress_temp_delta = 0.0
+                self.state.stress_voltage_sag_mv = 0
+                self.state.stress_peak_w = 0.0
+                self.state.stress_avg_w = 0.0
+            self._notify()
+
+            while not self._stress_stop.is_set() and self._running:
+                elapsed = time.monotonic() - t0
+                if elapsed >= dur_s:
+                    break
+                tel = self.state.telemetry or {}
+                if tel:
+                    mv = int(tel.get("voltageMv", 0))
+                    w = float(tel.get("powerWatts", 0.0))
+                    tc = float(tel.get("temperatureC", t_start))
+                    if t_start == 0.0 and tc > 0.0:
+                        t_start = tc
+                    if mv > v_max:
+                        v_max = mv
+                    sag = max(0, v_max - mv) if (v_max > 0 and mv > 0) else 0
+                    peak_w = max(peak_w, w)
+                    sum_w += w
+                    samples += 1
+                    with self._lock:
+                        self.state.stress_elapsed_s = elapsed
+                        self.state.stress_temp_delta = tc - t_start
+                        self.state.stress_voltage_sag_mv = max(self.state.stress_voltage_sag_mv, sag)
+                        self.state.stress_peak_w = peak_w
+                        self.state.stress_avg_w = (sum_w / samples) if samples else 0.0
+                    self._notify()
+                time.sleep(1.0)
+
+            with self._lock:
+                self.state.stress_active = False
+                self.state.stress_finished = True
+            self.audio.alert_ok()
+            self._notify()
+
+        threading.Thread(target=_worker, name="PowerStress", daemon=True).start()
+
+    def stop_power_stress(self) -> None:
+        self._stress_stop.set()
+
+    def _build_device_name(self) -> str:
+        h = self.state.hello_info
+        if h:
+            return f"{h.get('manufacturer', '')} {h.get('model', '')} (Android {h.get('androidVersion', '')})".strip()
+        return self.state.primary_usb.product_name if self.state.primary_usb else ""
+
+    def save_current_run(self, label: str, cable_tag: str = "", pc_port_tag: str = "") -> int:
+        with self._lock:
+            tel = self.state.telemetry or {}
+            u = self.state.primary_usb
+            pins_ser = [
+                {"pin_id": p.pin_id, "name_key": p.name_key, "level": p.level, "detail_key": p.detail_key}
+                for p in self.state.pins
+            ]
+            sa = self.state.side_a.__dict__ if self.state.side_a else {}
+            sb = self.state.side_b.__dict__ if self.state.side_b else {}
+            win_errs = [
+                f"{d.product_name} ({d.vid}:{d.pid}, st={d.connection_status}, PnP={d.pnp_problem_code})"
+                for d in self.state.scan.error_devices
+            ]
+            record = {
+                "label": label.strip() or time.strftime("%Y-%m-%d %H:%M"),
+                "cable_tag": cable_tag.strip(),
+                "pc_port_tag": pc_port_tag.strip(),
+                "device_name": self._build_device_name(),
+                "grade": self.state.grade.grade,
+                "score": self.state.grade.score,
+                "verdict_level": self.state.verdict.level,
+                "verdict_title_key": self.state.verdict.title_key,
+                "speed_key": u.speed_key if u else "speed_unknown",
+                "write_mbps": self.state.speed_write.mbps if self.state.speed_write else 0.0,
+                "read_mbps": self.state.speed_read.mbps if self.state.speed_read else 0.0,
+                "current_ma": int(tel.get("currentMa", 0)),
+                "voltage_mv": int(tel.get("voltageMv", 0)),
+                "power_w": float(tel.get("powerWatts", 0.0)),
+                "voltage_sag_mv": max(int(tel.get("voltageSagMv", 0)), self.state.stress_voltage_sag_mv),
+                "temp_c": float(tel.get("temperatureC", 0.0)),
+                "charging_protocol": str(tel.get("chargingProtocol") or ""),
+                "wiggle_flaps": self.state.wiggle.usb_flaps,
+                "wiggle_disconnects": self.state.wiggle.disconnects,
+                "pins": pins_ser,
+                "side_a": sa,
+                "side_b": sb,
+                "win_errors": win_errs,
+            }
+            run_id = self.db.save_run(record)
+            self.state.history_runs = self.db.list_runs()
+        self._notify()
+        return run_id
+
+    def delete_history_run(self, run_id: int) -> bool:
+        ok = self.db.delete_run(run_id)
+        with self._lock:
+            self.state.history_runs = self.db.list_runs()
+        self._notify()
+        return ok
+
+    def isolate_runs(self, id_a: int, id_b: int) -> FaultIsolationResult | None:
+        ra = self.db.get_run(id_a)
+        rb = self.db.get_run(id_b)
+        if not ra or not rb:
+            return None
+        return isolate_fault(ra, rb)
+
+    def diff_runs(self, id_before: int, id_after: int) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, str]]] | None:
+        rb = self.db.get_run(id_before)
+        ra = self.db.get_run(id_after)
+        if not rb or not ra:
+            return None
+        return rb, ra, compute_diff(rb, ra)
+
+    def build_html_report_str(
+        self,
+        compare_ids: tuple[int, int] | None = None,
+    ) -> str:
+        with self._lock:
+            v = self.state.verdict
+            params = dict(v.params)
+            if "link_key" in params:
+                params["link"] = self.i18n.t(params.pop("link_key"))
+            u = self.state.primary_usb
+            port_desc = (
+                f"{u.hub_label} #{u.port_index} ({self.i18n.t(u.speed_key)})"
+                if u
+                else self.i18n.t("badge_no_link")
+            )
+            win_errs = [
+                f"{d.product_name} ({d.vid}:{d.pid}, st={d.connection_status}, PnP={d.pnp_problem_code})"
+                for d in self.state.scan.error_devices
+            ]
+            diff_rows = None
+            iso = None
+            before_lbl = ""
+            after_lbl = ""
+            if compare_ids:
+                rb = self.db.get_run(compare_ids[0])
+                ra = self.db.get_run(compare_ids[1])
+                if rb and ra:
+                    if rb["id"] > ra["id"]:
+                        rb, ra = ra, rb
+                    before_lbl = f"{rb['label']} ({rb['cable_tag'] or '—'} / {rb['pc_port_tag'] or '—'})"
+                    after_lbl = f"{ra['label']} ({ra['cable_tag'] or '—'} / {ra['pc_port_tag'] or '—'})"
+                    diff_rows = compute_diff(rb, ra)
+                    iso = isolate_fault(rb, ra)
+
+            return generate_html_report(
+                i18n=self.i18n,
+                device_name=self._build_device_name(),
+                host_port_desc=port_desc,
+                ucsi_list=self.state.scan.usb4_ucsi_controllers,
+                verdict_level=v.level,
+                verdict_title=self.i18n.t(v.title_key, **params),
+                verdict_summary=self.i18n.t(v.summary_key, **params),
+                verdict_cause=self.i18n.t(v.cause_key, **params),
+                grade=self.state.grade,
+                pins=self.state.pins,
+                side_a=self.state.side_a,
+                side_b=self.state.side_b,
+                power_values=[float(x[1]) for x in self.state.power_history],
+                rtt_values=[float(x[1]) for x in self.state.rtt_history],
+                win_errors=win_errs,
+                diff_rows=diff_rows,
+                before_label=before_lbl,
+                after_label=after_lbl,
+                isolation=iso,
+            )
+
+    def open_html_report(self, compare_ids: tuple[int, int] | None = None, open_browser: bool = True):
+        html_str = self.build_html_report_str(compare_ids=compare_ids)
+        return save_and_open_html_report(html_str, open_browser=open_browser)
