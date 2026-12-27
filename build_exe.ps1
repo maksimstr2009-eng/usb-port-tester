@@ -48,6 +48,7 @@ Write-Host "[3/4] Running PyInstaller (onefile, windowed)..."
     --paths (Join-Path $rootDir "pc") `
     --hidden-import "qrcode" `
     --hidden-import "qrcode.constants" `
+    --hidden-import "sqlite3" `
     --distpath $distDir `
     --workpath (Join-Path $stageDir "work") `
     --specpath $stageDir `
